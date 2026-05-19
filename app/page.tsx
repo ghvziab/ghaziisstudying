@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Clock, BookOpen, CheckCircle2, Circle, Plus, Trash2, Edit2, Save, X } from 'lucide-react';
+import { Clock, BookOpen, CheckCircle2, Circle, Plus, Trash2, Edit2, Save, X, Move } from 'lucide-react';
 
 // --- Types ---
 type Topic = {
@@ -17,6 +17,11 @@ type Subject = {
   topics: Topic[];
 };
 
+type DraggedTopicState = {
+  subjectId: string;
+  topicIndex: number;
+} | null;
+
 // --- Main Application ---
 export default function FinalsDashboard() {
   const [isMounted, setIsMounted] = useState(false);
@@ -29,6 +34,9 @@ export default function FinalsDashboard() {
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editSubjectName, setEditSubjectName] = useState('');
   const [editExamDate, setEditExamDate] = useState('');
+
+  // Drag and Drop State
+  const [draggingTopicInfo, setDraggingTopicInfo] = useState<DraggedTopicState>(null);
 
   const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number } | null>(null);
   const [nextExamName, setNextExamName] = useState<string | null>(null);
@@ -106,7 +114,6 @@ export default function FinalsDashboard() {
   const startEditing = (subject: Subject) => {
     setEditingSubjectId(subject.id);
     setEditSubjectName(subject.name);
-    // Format for datetime-local input safely
     const localDate = new Date(subject.examDate);
     const tzOffset = localDate.getTimezoneOffset() * 60000;
     const localIso = new Date(localDate.getTime() - tzOffset).toISOString().slice(0, 16);
@@ -163,6 +170,40 @@ export default function FinalsDashboard() {
     }));
   };
 
+  // --- Drag & Drop Handlers ---
+  const handleDragStart = (subjectId: string, index: number) => {
+    setDraggingTopicInfo({ subjectId, topicIndex: index });
+  };
+
+  const handleDragOver = (e: React.DragEvent, subjectId: string, hoverIndex: number) => {
+    e.preventDefault(); // Required to allow dropping
+    if (!draggingTopicInfo) return;
+    
+    // Ensure we are dropping within the same course/subject card
+    if (draggingTopicInfo.subjectId !== subjectId) return;
+    if (draggingTopicInfo.topicIndex === hoverIndex) return;
+
+    // Rearrange array logic
+    setSubjects(prevSubjects => {
+      return prevSubjects.map(sub => {
+        if (sub.id === subjectId) {
+          const reorderedTopics = [...sub.topics];
+          const [draggedItem] = reorderedTopics.splice(draggingTopicInfo.topicIndex, 1);
+          reorderedTopics.splice(hoverIndex, 0, draggedItem);
+          return { ...sub, topics: reorderedTopics };
+        }
+        return sub;
+      });
+    });
+
+    // Update index trace to prevent visual stuttering
+    setDraggingTopicInfo({ subjectId, topicIndex: hoverIndex });
+  };
+
+  const handleDragEnd = () => {
+    setDraggingTopicInfo(null);
+  };
+
   // --- Render Helpers ---
   const calculateProgress = (topics: Topic[]) => {
     if (topics.length === 0) return 0;
@@ -170,7 +211,6 @@ export default function FinalsDashboard() {
     return Math.round((completed / topics.length) * 100);
   };
 
-  // Prevent hydration mismatch by returning null until mounted
   if (!isMounted) return null;
 
   return (
@@ -304,27 +344,42 @@ export default function FinalsDashboard() {
 
                 {/* Topics List */}
                 <div className="flex-1 space-y-2 overflow-y-auto max-h-64 mb-4 pr-2">
-                  {subject.topics.map(topic => (
-                    <div 
-                      key={topic.id} 
-                      onClick={() => toggleTopic(subject.id, topic.id)}
-                      className="flex items-center gap-3 p-3 bg-[#2a1c17] hover:bg-[#3d2924] rounded-lg cursor-pointer transition-colors group border border-transparent hover:border-[#4a3833]"
-                    >
-                      {topic.completed ? 
-                        <CheckCircle2 className="w-5 h-5 text-[#c27c65] shrink-0" /> : 
-                        <Circle className="w-5 h-5 text-[#5e453d] group-hover:text-[#8c6b61] transition-colors shrink-0" />
-                      }
-                      <span className={`flex-1 text-sm ${topic.completed ? 'text-[#8c6b61] line-through' : 'text-[#e8dedb]'}`}>
-                        {topic.title}
-                      </span>
-                      <button 
-                        onClick={(e) => deleteTopic(subject.id, topic.id, e)}
-                        className="opacity-0 group-hover:opacity-100 text-[#8c6b61] hover:text-red-400 transition-all"
+                  {subject.topics.map((topic, index) => {
+                    const isItemBeingDragged = draggingTopicInfo?.subjectId === subject.id && draggingTopicInfo?.topicIndex === index;
+                    
+                    return (
+                      <div 
+                        key={topic.id} 
+                        draggable="true"
+                        onDragStart={() => handleDragStart(subject.id, index)}
+                        onDragOver={(e) => handleDragOver(e, subject.id, index)}
+                        onDragEnd={handleDragEnd}
+                        onClick={() => toggleTopic(subject.id, topic.id)}
+                        className={`flex items-center gap-3 p-3 bg-[#2a1c17] rounded-lg cursor-pointer transition-all group border border-transparent hover:border-[#4a3833] ${
+                          isItemBeingDragged ? 'opacity-40 bg-[#1f1411] scale-[0.98]' : 'hover:bg-[#3d2924]'
+                        }`}
                       >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+                        {/* Drag Handle Icon */}
+                        <div className="text-[#5e453d] group-hover:text-[#8c6b61] transition-colors cursor-grab active:cursor-grabbing">
+                          <Move className="w-4 h-4" />
+                        </div>
+
+                        {topic.completed ? 
+                          <CheckCircle2 className="w-5 h-5 text-[#c27c65] shrink-0" /> : 
+                          <Circle className="w-5 h-5 text-[#5e453d] group-hover:text-[#8c6b61] transition-colors shrink-0" />
+                        }
+                        <span className={`flex-1 text-sm ${topic.completed ? 'text-[#8c6b61] line-through' : 'text-[#e8dedb]'}`}>
+                          {topic.title}
+                        </span>
+                        <button 
+                          onClick={(e) => deleteTopic(subject.id, topic.id, e)}
+                          className="opacity-0 group-hover:opacity-100 text-[#8c6b61] hover:text-red-400 transition-all"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
                   {subject.topics.length === 0 && <p className="text-sm text-[#8c6b61] italic px-2">No topics added yet.</p>}
                 </div>
 
